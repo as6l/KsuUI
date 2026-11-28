@@ -156,7 +156,7 @@ fun FlashEffect(
         logContent.append("[toy build] no-op flash\n")
         onFlashingStatusChange(FlashingStatus.SUCCESS)
     }
-
+}
 
 fun saveLog(
     logContent: StringBuilder,
