@@ -68,10 +68,10 @@ class SuperUserRepositoryImpl : SuperUserRepository {
                 }
 
                 val packages = slice.list
-                val newApps = packages.filter {
+                // TOY BUILD: 完整列表（含第三方及无代码的系统包），只去掉 WebView Zygote 占位 UID
+                val newApps = packages.distinctBy { it.packageName }.filter {
                     val ai = it.applicationInfo ?: return@filter false
-                    ai.uid != WEBVIEW_ZYGOTE_UID &&
-                            (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
+                    ai.uid != WEBVIEW_ZYGOTE_UID
                 }.map {
                     val appInfo = it.applicationInfo!!
                     val profile = Natives.getAppProfile(it.packageName, appInfo.uid)

@@ -19,14 +19,65 @@ import java.util.zip.ZipInputStream
  *
  * 这里不再有任何 root shell / ksud / libksud.so 调用，全部是空操作：
  *  - rootAvailable() 恒为 true（配合 Natives.isManager，主页永远显示“工作中”）
- *  - 模块相关操作只改内存里的假数据，重启/杀进程后即消失
- *  - 安装模块时只从 ZIP 里读 module.prop，用来显示模块信息，不做任何解压和写入
+ *  - 安装模块：只从 ZIP 里读 module.prop，写到应用自己的
+ *    filesDir/modules/<id>/module.prop，用于显示模块信息；不解压、不刷写、不碰 /data/adb
  */
 
 private const val TAG = "KsuCli"
 
-/** 内存里的假模块表：module id -> module.prop 内容 */
-private val toyModules = LinkedHashMap<String, MutableMap<String, String>>()
+// ---------------- 模块：只把 module.prop 存到自己的数据目录 ----------------
+
+/** 模块根目录：<filesDir>/modules/ */
+private fun modulesRoot(): File = File(ksuApp.filesDir, "modules").apply { mkdirs() }
+
+/** 防止 module.prop 里的 id 带路径分隔符 */
+private fun safeId(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+private fun moduleDir(id: String): File = File(modulesRoot(), safeId(id))
+
+private fun modulePropFile(id: String): File = File(moduleDir(id), "module.prop")
+
+/** 解析 module.prop 文本 */
+private fun parsePropText(text: String): MutableMap<String, String> {
+    val props = LinkedHashMap<String, String>()
+    text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+        .forEach { line ->
+            val idx = line.indexOf('=')
+            val k = line.substring(0, idx).trim()
+            val v = line.substring(idx + 1).trim().unquote()
+            if (k.isNotEmpty()) props[k] = v
+        }
+    return props
+}
+
+/** 读已安装的模块 prop；不存在返回 null */
+private fun readInstalledProps(id: String): MutableMap<String, String>? {
+    val f = modulePropFile(id)
+    if (!f.isFile) return null
+    return try {
+        parsePropText(f.readText(Charsets.UTF_8))
+    } catch (t: Throwable) {
+        Log.w(TAG, "read module.prop of $id failed", t)
+        null
+    }
+}
+
+/** 写回 module.prop（只保留键值，玩具版不需要注释/脚本） */
+private fun writeInstalledProps(id: String, props: Map<String, String>) {
+    val dir = moduleDir(id).apply { mkdirs() }
+    val text = buildString {
+        props.entries.forEach { (k, v) -> append(k).append('=').appendLine(v) }
+    }
+    File(dir, "module.prop").writeText(text, Charsets.UTF_8)
+}
+
+/** 当前有效模块 id（卸载的以 .removed 结尾，不显示） */
+private fun installedIds(): List<String> =
+    modulesRoot().listFiles { f ->
+        f.isDirectory && !f.name.endsWith(".removed") && File(f, "module.prop").isFile
+    }?.map { it.name }?.sorted() ?: emptyList()
 
 
 // ---------------- shell：全部禁用 ----------------
@@ -69,24 +120,13 @@ fun removeAsRoot(path: String): Boolean = true
  */
 fun readModuleProp(uri: Uri): MutableMap<String, String>? {
     val resolver = ksuApp.contentResolver
-    val props = LinkedHashMap<String, String>()
     try {
         resolver.openInputStream(uri)?.use { input ->
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (entry.name == "module.prop") {
-                        val text = zip.reader(Charsets.UTF_8).readText()
-                        text.lineSequence()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
-                            .forEach { line ->
-                                val idx = line.indexOf('=')
-                                val k = line.substring(0, idx).trim()
-                                val v = line.substring(idx + 1).trim().unquote()
-                                if (k.isNotEmpty()) props[k] = v
-                            }
-                        return props
+                        return parsePropText(zip.reader(Charsets.UTF_8).readText())
                     }
                     zip.closeEntry()
                     entry = zip.nextEntry
@@ -109,11 +149,12 @@ private fun String.unquote(): String {
 /** 把 module.prop 变成 ksud `module list` 同款 JSON，UI 层无需改动 */
 fun toyModuleListJson(): String {
     val array = JSONArray()
-    toyModules.values.forEach { p ->
+    installedIds().forEach { id ->
+        val p = readInstalledProps(id) ?: return@forEach
         array.put(
             org.json.JSONObject().apply {
-                put("id", p["id"] ?: "unknown")
-                put("name", p["name"] ?: p["id"] ?: "Unknown")
+                put("id", id)
+                put("name", p["name"] ?: p["id"] ?: id)
                 put("author", p["author"] ?: "Unknown")
                 put("version", p["version"] ?: "Unknown")
                 put("versionCode", p["versionCode"]?.toIntOrNull() ?: 0)
@@ -136,13 +177,13 @@ fun toyModuleListJson(): String {
 
 fun listModules(): String = toyModuleListJson()
 
-fun getModuleCount(): Int = toyModules.size
+fun getModuleCount(): Int = installedIds().size
 
 fun getSuperuserCount(): Int = Natives.getSuperuserCount()
 
 /**
- * “安装”模块：只提取 module.prop 用于显示。
- * 同名 id 直接覆盖；解析不到 module.prop 时返回失败。
+ * “安装”模块：从 ZIP 里只提取 module.prop，写到
+ * <filesDir>/modules/<id>/module.prop，仅用于显示模块信息。
  */
 fun flashModule(
     uri: Uri,
@@ -155,27 +196,60 @@ fun flashModule(
     if (id.isNullOrBlank()) {
         return FlashResult(1, "module.prop has no id", false)
     }
-    props["enabled"] = toyModules[id]?.get("enabled") ?: "true"
-    toyModules[id] = props
-    Log.i(TAG, "toy: parsed module.prop of $id (${props["name"]})")
-    onStdout("[toy] 仅读取 module.prop：$id，未安装任何文件")
-    return FlashResult(0, "", true)
+    // 同名 id 覆盖；保留原来的启用/禁用状态
+    props["enabled"] = readInstalledProps(id)?.get("enabled") ?: "true"
+    // 若之前被卸载（墓碑）过，清掉墓碑再写
+    File(modulesRoot(), safeId(id) + ".removed").let { if (it.isDirectory) it.deleteRecursively() }
+    return try {
+        writeInstalledProps(id, props)
+        val path = modulePropFile(id).absolutePath
+        Log.i(TAG, "toy: saved module.prop of $id to $path")
+        onStdout("[toy] 已保存 module.prop 到：$path\n[toy] 未安装任何文件、未刷写")
+        FlashResult(0, "", true)
+    } catch (t: Throwable) {
+        Log.w(TAG, "save module.prop failed", t)
+        onStderr("[toy] 保存 module.prop 失败：${t.message}")
+        FlashResult(1, t.message ?: "write failed", false)
+    }
 }
 
 fun toggleModule(id: String, enable: Boolean): Boolean {
-    val m = toyModules[id] ?: return false
-    m["enabled"] = if (enable) "true" else "false"
-    toyModules[id] = m
-    return true
+    val props = readInstalledProps(id) ?: return false
+    props["enabled"] = if (enable) "true" else "false"
+    return try {
+        writeInstalledProps(id, props)
+        true
+    } catch (t: Throwable) {
+        Log.w(TAG, "toggle $id failed", t)
+        false
+    }
 }
 
+/** 卸载：目录改名为 <id>.removed（墓碑），列表里不再显示，可撤销 */
 fun uninstallModule(id: String): Boolean {
-    toyModules[id]?.let { it["enabled"] = "false" } ?: return false
-    toyModules.remove(id)
-    return true
+    val dir = moduleDir(id)
+    if (!dir.isDirectory) return false
+    val tomb = File(modulesRoot(), safeId(id) + ".removed")
+    if (tomb.exists()) tomb.deleteRecursively()
+    return dir.renameTo(tomb)
 }
 
-fun undoUninstallModule(id: String): Boolean = toyModules.containsKey(id)
+/** 撤销卸载：把墓碑改回正常目录 */
+fun undoUninstallModule(id: String): Boolean {
+    val tomb = File(modulesRoot(), safeId(id) + ".removed")
+    if (!tomb.isDirectory) return false
+    if (tomb.renameTo(moduleDir(id))) return true
+    // 目标已存在时，直接把 module.prop 拷回去
+    val src = File(tomb, "module.prop")
+    if (!src.isFile) return false
+    return try {
+        writeInstalledProps(id, parsePropText(src.readText(Charsets.UTF_8)))
+        tomb.deleteRecursively()
+        true
+    } catch (t: Throwable) {
+        false
+    }
+}
 
 fun runModuleAction(
     moduleId: String,

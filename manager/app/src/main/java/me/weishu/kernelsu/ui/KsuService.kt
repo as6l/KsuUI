@@ -4,8 +4,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.IBinder
-import android.os.UserManager
 import android.util.Log
 import me.weishu.kernelsu.IKsuInterface
 import rikka.parcelablelist.ParcelableListSlice
@@ -13,9 +13,9 @@ import rikka.parcelablelist.ParcelableListSlice
 /**
  * TOY BUILD — 玩具版 KsuService。
  *
- * 原版继承 libsu 的 RootService（以 root 身份跑在 :root 进程里，给 SuperUser 页提供跨用户应用列表）。
- * 玩具版不需要 root，改成普通 Service，在同一进程里用 PackageManager 枚举应用。
- * 对外接口签名与原 IKsuInterface.aidl 完全一致（getPackages / getUserIds）。
+ * 普通 Service（同进程，无需 root）。直接用公开的 PackageManager API 枚举
+ * 当前用户可见的**全部**应用（含第三方），配合 QUERY_ALL_PACKAGES 权限。
+ * 不再反射隐藏的 getInstalledPackagesAsUser（普通应用调不通，会返回空列表）。
  */
 class KsuService : Service() {
 
@@ -25,53 +25,39 @@ class KsuService : Service() {
 
     override fun onBind(intent: Intent): IBinder = Stub()
 
-    private fun getAllUserIds(): IntArray {
-        val um = getSystemService(USER_SERVICE) as? UserManager ?: return intArrayOf(0)
-        try {
-            val method = um.javaClass.getMethod("getAliveUsers")
-            val users = method.invoke(um) as List<*>
-            return users.mapNotNull { user ->
-                user?.javaClass?.getField("id")?.getInt(user)
-            }.ifEmpty { listOf(0) }.toIntArray()
-        } catch (e: Exception) {
-            Log.e(TAG, "getAliveUsers failed", e)
-            return intArrayOf(0)
-        }
-    }
-
-    private fun getInstalledPackagesAll(flags: Int): ArrayList<PackageInfo> {
-        val packages = ArrayList<PackageInfo>()
-        for (userId in getAllUserIds()) {
-            packages += getInstalledPackagesAsUser(flags, userId)
-        }
-        return packages
-    }
-
-    private fun getInstalledPackagesAsUser(flags: Int, userId: Int): List<PackageInfo> {
+    /** 公开 API：拿到完整安装列表（系统 + 第三方） */
+    private fun installedPackages(flags: Int): List<PackageInfo> {
+        val pm = packageManager
         return try {
-            val pm: PackageManager = packageManager
-            val method = pm.javaClass.getDeclaredMethod(
-                "getInstalledPackagesAsUser",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType
-            )
-            @Suppress("UNCHECKED_CAST")
-            method.invoke(pm, flags, userId) as List<PackageInfo>
-        } catch (e: Throwable) {
-            Log.e(TAG, "getInstalledPackagesAsUser($userId) err", e)
-            ArrayList()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(flags)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "getInstalledPackages failed", t)
+            emptyList()
         }
+    }
+
+    /** 从实际拿到的包里推算用户 ID，保证 UI 的多用户筛选不会把应用过滤掉 */
+    private fun aliveUserIds(packages: List<PackageInfo>): IntArray {
+        val ids = packages.mapNotNull {
+            it.applicationInfo?.uid?.let { uid -> uid / 100000 }
+        }.distinct().sorted()
+        return (ids.ifEmpty { listOf(0) }).toIntArray()
     }
 
     private inner class Stub : IKsuInterface.Stub() {
         override fun getPackages(flags: Int): ParcelableListSlice<PackageInfo> {
-            val list = getInstalledPackagesAll(flags)
-            Log.i(TAG, "getPackages: ${list.size}")
+            val list = ArrayList(installedPackages(flags))
+            Log.i(TAG, "getPackages: ${list.size} (include 3rd-party)")
             return ParcelableListSlice(list)
         }
 
         override fun getUserIds(): IntArray {
-            val ids = getAllUserIds()
+            val ids = aliveUserIds(installedPackages(0))
             Log.i(TAG, "getUserIds: ${ids.contentToString()}")
             return ids
         }

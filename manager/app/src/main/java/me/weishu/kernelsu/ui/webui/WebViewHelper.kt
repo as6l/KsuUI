@@ -82,7 +82,8 @@ internal suspend fun prepareWebView(
         }
 
         webUIState.moduleName = moduleInfo.name
-        webUIState.modDir = "/data/adb/modules/${moduleId}"
+        val safeModuleId = moduleId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        webUIState.modDir = File(activity.filesDir, "modules/$safeModuleId").absolutePath
 
 
         withContext(Dispatchers.Main) {

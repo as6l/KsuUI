@@ -1,18 +1,7 @@
 package me.weishu.kernelsu.ui.util
 
 /**
- * TOY BUILD — 用普通进程读 getenforce，不依赖 libsu。
+ * TOY BUILD — SELinux 状态固定模拟为「严格执行 (Enforcing)」。
+ * 不执行 getenforce、不依赖任何 root / shell。
  */
-fun getSELinuxStatusRaw(): String {
-    return try {
-        val process = ProcessBuilder("getenforce").redirectErrorStream(true).start()
-        val out = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        process.waitFor()
-        when (out) {
-            "Enforcing", "Permissive", "Disabled" -> out
-            else -> "Unknown"
-        }
-    } catch (_: Throwable) {
-        "Unknown"
-    }
-}
+fun getSELinuxStatusRaw(): String = "Enforcing"
