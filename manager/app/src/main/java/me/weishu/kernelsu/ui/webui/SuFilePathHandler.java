@@ -126,7 +126,7 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
 
     public static InputStream openFile(@NonNull File file) throws IOException {
         // TOY BUILD: plain sandbox file access, no root
-        InputStream fis = SuFileInputStream.open(file.getAbsolutePath());
+        InputStream fis = new SuFileInputStream(file.getAbsolutePath());
         return handleSvgzStream(file.getPath(), fis);
     }
 

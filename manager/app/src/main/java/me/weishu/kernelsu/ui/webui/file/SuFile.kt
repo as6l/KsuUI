@@ -33,6 +33,7 @@ open class SuFile : File {
     fun newOutputStream(append: Boolean): OutputStream = FileOutputStream(this, append)
 
     companion object {
+        @JvmStatic
         fun open(path: String): FileInputStream = FileInputStream(path)
     }
 }
@@ -40,18 +41,21 @@ open class SuFile : File {
 /** 随机读写，API 贴合 libsu 的 SuRandomAccessFile */
 open class SuRandomAccessFile(path: String, mode: String) : RandomAccessFile(File(path), mode) {
     companion object {
+        @JvmStatic
         fun open(path: String, mode: String): SuRandomAccessFile = SuRandomAccessFile(path, mode)
     }
 }
 
 open class SuFileInputStream(path: String) : FileInputStream(path) {
     companion object {
+        @JvmStatic
         fun open(path: String): SuFileInputStream = SuFileInputStream(path)
     }
 }
 
 open class SuFileOutputStream(file: File, append: Boolean) : FileOutputStream(file, append) {
     companion object {
+        @JvmStatic
         fun open(file: File, append: Boolean): SuFileOutputStream = SuFileOutputStream(file, append)
     }
 }
