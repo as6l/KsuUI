@@ -1,57 +1,32 @@
-name: Build Manager APK
+name: Android CI
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [ "main" ]
   pull_request:
-  workflow_dispatch:
+    branches: [ "main" ]
 
 jobs:
   build:
+
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - name: set up JDK 21
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+        cache: gradle
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x manager/gradlew
-
-      - name: Build APK
-        working-directory: ./manager
-        run: ./gradlew assembleRelease
-
-      - name: Sign APK (optional)
-        if: ${{ env.KEYSTORE != '' }}
-        env:
-          KEYSTORE: ${{ secrets.KEYSTORE }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          echo "$KEYSTORE" | base64 -d > keystore.jks
-          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
-            -keystore keystore.jks -storepass "$KEYSTORE_PASSWORD" \
-            -keypass "$KEY_PASSWORD" "$(find manager/app/build/outputs/apk/release -name '*.apk')" "$KEY_ALIAS"
-
-      - name: Upload APK to Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: manager/app/build/outputs/apk/release/*.apk
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload APK as artifact (manual trigger / PR)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: KernelSU-Toy-APK
-          path: manager/app/build/outputs/apk/release/*.apk
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+    - name: Build with Gradle
+      run: ./gradlew assembleRelease
+    - name: Upload APK as artifact (manual trigger / PR)
+      if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: KernelSU-APK
+        path: manager/app/build/outputs/apk/release/*.apk
