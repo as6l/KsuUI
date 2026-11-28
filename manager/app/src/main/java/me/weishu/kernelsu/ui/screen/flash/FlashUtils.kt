@@ -151,10 +151,40 @@ fun FlashEffect(
         if (!enabled || text.isNotEmpty()) {
             return@LaunchedEffect
         }
-        // TOY BUILD: 不执行真实刷写，直接显示提示并结束
-        onTextUpdate("[toy build] 这里什么都不会被安装或刷入\n")
-        logContent.append("[toy build] no-op flash\n")
-        onFlashingStatusChange(FlashingStatus.SUCCESS)
+        // TOY BUILD: 仍然走完整的刷写流程，只是 flashIt 内部只把 module.prop
+        // 存到应用自己的数据目录，不刷内核、不装文件。
+        var currentText = text
+        val mainHandler = Handler(Looper.getMainLooper())
+        withContext(Dispatchers.IO) {
+            flashIt(flashIt, onStdout = {
+                val tempText = "$it\n"
+                if (tempText.startsWith("\u001b[H\u001b[J")) { // clear command
+                    currentText = tempText.substring(6)
+                } else {
+                    currentText += tempText
+                }
+                mainHandler.post { onTextUpdate(currentText) }
+                logContent.append(it).append("\n")
+            }, onStderr = {
+                logContent.append(it).append("\n")
+                mainHandler.post { onTextUpdate(currentText + "[stderr] $it\n") }
+            }).apply {
+                if (code != 0) {
+                    currentText += "Error code: $code. $err\n"
+                    mainHandler.post { onTextUpdate(currentText) }
+                }
+                if (showReboot) {
+                    currentText += "\n\n\n"
+                    mainHandler.post {
+                        onTextUpdate(currentText)
+                        onShowRebootChange(true)
+                    }
+                }
+                mainHandler.post {
+                    onFlashingStatusChange(if (code == 0) FlashingStatus.SUCCESS else FlashingStatus.FAILED)
+                }
+            }
+        }
     }
 }
 

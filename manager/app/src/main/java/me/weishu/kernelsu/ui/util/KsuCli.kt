@@ -33,6 +33,24 @@ private fun modulesRoot(): File = File(ksuApp.filesDir, "modules").apply { mkdir
 /** 防止 module.prop 里的 id 带路径分隔符 */
 private fun safeId(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
+/**
+ * 启用/卸载状态存在应用自己的 SharedPreferences 里。
+ * 这样即使 modules/<id>/ 是外部 push 进来的（属主不是本应用、不可写），
+ * 禁用与卸载也一定能生效。
+ */
+private fun statePrefs() = ksuApp.getSharedPreferences("toy_modules", Context.MODE_PRIVATE)
+
+private fun stateKey(id: String): String = "mod_" + safeId(id)
+
+private fun enabledOverride(id: String): Boolean? {
+    val p = statePrefs()
+    val k = "enabled_" + stateKey(id)
+    return if (p.contains(k)) p.getBoolean(k, true) else null
+}
+
+private fun isRemoved(id: String): Boolean =
+    statePrefs().getBoolean("removed_" + stateKey(id), false)
+
 private fun moduleDir(id: String): File = File(modulesRoot(), safeId(id))
 
 private fun modulePropFile(id: String): File = File(moduleDir(id), "module.prop")
@@ -74,10 +92,13 @@ private fun writeInstalledProps(id: String, props: Map<String, String>) {
 }
 
 /** 当前有效模块 id（卸载的以 .removed 结尾，不显示） */
-private fun installedIds(): List<String> =
+/** 所有含 module.prop 的目录（包括已标记卸载的，UI 靠 remove 字段显示撤销按钮） */
+private fun allModuleIds(): List<String> =
     modulesRoot().listFiles { f ->
         f.isDirectory && !f.name.endsWith(".removed") && File(f, "module.prop").isFile
     }?.map { it.name }?.sorted() ?: emptyList()
+
+private fun installedIds(): List<String> = allModuleIds().filter { !isRemoved(it) }
 
 
 // ---------------- shell：全部禁用 ----------------
@@ -149,8 +170,9 @@ private fun String.unquote(): String {
 /** 把 module.prop 变成 ksud `module list` 同款 JSON，UI 层无需改动 */
 fun toyModuleListJson(): String {
     val array = JSONArray()
-    installedIds().forEach { id ->
+    allModuleIds().forEach { id ->
         val p = readInstalledProps(id) ?: return@forEach
+        val removed = isRemoved(id)
         array.put(
             org.json.JSONObject().apply {
                 put("id", id)
@@ -159,9 +181,9 @@ fun toyModuleListJson(): String {
                 put("version", p["version"] ?: "Unknown")
                 put("versionCode", p["versionCode"]?.toIntOrNull() ?: 0)
                 put("description", p["description"] ?: "")
-                put("enabled", p["enabled"] != "false")
+                put("enabled", if (removed) false else (enabledOverride(id) ?: (p["enabled"] != "false")))
                 put("update", false)
-                put("remove", false)
+                put("remove", removed)
                 put("updateJson", p["updateJson"] ?: "")
                 put("web", false)
                 put("action", false)
@@ -196,12 +218,16 @@ fun flashModule(
     if (id.isNullOrBlank()) {
         return FlashResult(1, "module.prop has no id", false)
     }
-    // 同名 id 覆盖；保留原来的启用/禁用状态
-    props["enabled"] = readInstalledProps(id)?.get("enabled") ?: "true"
-    // 若之前被卸载（墓碑）过，清掉墓碑再写
-    File(modulesRoot(), safeId(id) + ".removed").let { if (it.isDirectory) it.deleteRecursively() }
+    // 同名 id 覆盖；保留原来的启用/禁用与卸载状态
+    props["enabled"] = (enabledOverride(id)
+        ?: (readInstalledProps(id)?.get("enabled") != "false")).toString()
     return try {
         writeInstalledProps(id, props)
+        // 状态已落到 module.prop，清掉 overlay
+        statePrefs().edit()
+            .remove("enabled_" + stateKey(id))
+            .remove("removed_" + stateKey(id))
+            .apply()
         val path = modulePropFile(id).absolutePath
         Log.i(TAG, "toy: saved module.prop of $id to $path")
         onStdout("[toy] 已保存 module.prop 到：$path\n[toy] 未安装任何文件、未刷写")
@@ -214,41 +240,25 @@ fun flashModule(
 }
 
 fun toggleModule(id: String, enable: Boolean): Boolean {
-    val props = readInstalledProps(id) ?: return false
-    props["enabled"] = if (enable) "true" else "false"
-    return try {
-        writeInstalledProps(id, props)
-        true
-    } catch (t: Throwable) {
-        Log.w(TAG, "toggle $id failed", t)
-        false
-    }
+    // 目录不存在时仍允许写状态（兼容外部 push 的目录被删掉的情况），但先做存在性检查
+    if (!moduleDir(id).isDirectory && !isRemoved(id)) return false
+    statePrefs().edit().putBoolean("enabled_" + stateKey(id), enable).apply()
+    Log.i(TAG, "toy: module $id enabled=$enable (state saved in app prefs)")
+    return true
 }
 
-/** 卸载：目录改名为 <id>.removed（墓碑），列表里不再显示，可撤销 */
+/** 卸载：只记一个状态，不动目录（避免外部 push 的目录不可写） */
 fun uninstallModule(id: String): Boolean {
-    val dir = moduleDir(id)
-    if (!dir.isDirectory) return false
-    val tomb = File(modulesRoot(), safeId(id) + ".removed")
-    if (tomb.exists()) tomb.deleteRecursively()
-    return dir.renameTo(tomb)
+    if (!moduleDir(id).isDirectory) return false
+    statePrefs().edit().putBoolean("removed_" + stateKey(id), true).apply()
+    Log.i(TAG, "toy: module $id marked removed")
+    return true
 }
 
-/** 撤销卸载：把墓碑改回正常目录 */
+/** 撤销卸载 */
 fun undoUninstallModule(id: String): Boolean {
-    val tomb = File(modulesRoot(), safeId(id) + ".removed")
-    if (!tomb.isDirectory) return false
-    if (tomb.renameTo(moduleDir(id))) return true
-    // 目标已存在时，直接把 module.prop 拷回去
-    val src = File(tomb, "module.prop")
-    if (!src.isFile) return false
-    return try {
-        writeInstalledProps(id, parsePropText(src.readText(Charsets.UTF_8)))
-        tomb.deleteRecursively()
-        true
-    } catch (t: Throwable) {
-        false
-    }
+    statePrefs().edit().putBoolean("removed_" + stateKey(id), false).apply()
+    return true
 }
 
 fun runModuleAction(
