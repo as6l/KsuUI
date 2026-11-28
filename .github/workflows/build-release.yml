@@ -1,125 +1,57 @@
-name: Build Manager
+name: Build Manager APK
 
 on:
   push:
-    branches: ["main", "dev", "ci"]
-    tags: ["v*"]
-    paths:
-      - ".github/workflows/build-release.yml"
-      - "manager/**"
+    tags:
+      - 'v*'
   pull_request:
-    branches: ["main"]
-    paths:
-      - "manager/**"
   workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: toy-manager-${{ github.ref }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    working-directory: ./manager
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    outputs:
-      apk_name: ${{ steps.apk.outputs.name }}
-      version: ${{ steps.apk.outputs.version }}
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          java-version: '17'
+          distribution: 'temurin'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Write release keystore
-        if: ${{ github.event_name != 'pull_request' && secrets.KEYSTORE != '' }}
-        run: |
-          {
-            echo KEYSTORE_PASSWORD='${{ secrets.KEYSTORE_PASSWORD }}'
-            echo KEY_ALIAS='${{ secrets.KEY_ALIAS }}'
-            echo KEY_PASSWORD='${{ secrets.KEY_PASSWORD }}'
-            echo KEYSTORE_FILE='key.jks'
-          } >> gradle.properties
-          echo "${{ secrets.KEYSTORE }}" | base64 -d > key.jks
+      - name: Grant execute permission for gradlew
+        run: chmod +x manager/gradlew
 
-      - name: Build with Gradle
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./gradlew clean :app:assembleDebug --no-daemon
-          else
-            ./gradlew clean :app:assembleRelease --no-daemon
-          fi
+      - name: Build APK
+        working-directory: ./manager
+        run: ./gradlew assembleRelease
 
-      - name: Locate APK (wildcard)
-        id: apk
+      - name: Sign APK (optional)
+        if: ${{ env.KEYSTORE != '' }}
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          APK=$(ls app/build/outputs/apk/*/*.apk | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "::error::no apk found"; exit 1
-          fi
-          echo "path=$APK" >> "$GITHUB_OUTPUT"
-          echo "name=$(basename "$APK")" >> "$GITHUB_OUTPUT"
-          echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
-          echo "APK: $APK"
+          echo "$KEYSTORE" | base64 -d > keystore.jks
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore keystore.jks -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" "$(find manager/app/build/outputs/apk/release -name '*.apk')" "$KEY_ALIAS"
 
-      - name: Fix APK filename
-        run: |
-          cd "$GITHUB_WORKSPACE/manager"
-          APK="${{ steps.apk.outputs.path }}"
-          OUT="app/build/outputs/apk/toy-${{ steps.apk.outputs.version }}.apk"
-          cp -f "$APK" "$OUT"
-          echo "out=$OUT" >> "$GITHUB_OUTPUT"
-        id: rename
+      - name: Upload APK to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: manager/app/build/outputs/apk/release/*.apk
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload artifact
-        if: ${{ github.event_name != 'pull_request' }}
+      - name: Upload APK as artifact (manual trigger / PR)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:
-          name: toy-manager
-          path: ${{ steps.rename.outputs.out }}
-          if-no-files-found: error
-
-  release:
-    needs: build
-    if: ${{ github.event_name != 'pull_request' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: toy-manager
-          path: apk
-
-      - name: Publish to Release (wildcard upload)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('toy-{0}', github.sha) }}"
-          TITLE="${{ github.ref_type == 'tag' && github.ref_name || 'Toy Manager build' }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" apk/*.apk --clobber --repo "${{ github.repository }}"
-          else
-            gh release create "$TAG" apk/*.apk \
-              --title "$TITLE" \
-              --notes "KernelSU Manager **玩具版**（无任何实际功能）自动构建，版本 ${{ needs.build.outputs.version }}" \
-              --repo "${{ github.repository }}"
-          fi
+          name: KernelSU-Toy-APK
+          path: manager/app/build/outputs/apk/release/*.apk
