@@ -4,6 +4,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * TOY BUILD — libsu SuFile 的替代品。
@@ -22,10 +24,13 @@ open class SuFile : File {
     fun createNewLink(existing: String): Boolean = false
     fun deleteRecursive(): Boolean = deleteRecursively()
     fun clear(): Boolean = false
-    fun setReadOnly(): Boolean = false
-    fun isBlock(): Boolean = false
-    fun isCharacter(): Boolean = false
-    fun isSymlink(): Boolean = false
+    override fun setReadOnly(): Boolean = false
+    val isBlock: Boolean get() = false
+    val isCharacter: Boolean get() = false
+    val isSymlink: Boolean get() = false
+
+    fun newInputStream(): InputStream = inputStream()
+    fun newOutputStream(append: Boolean): OutputStream = FileOutputStream(this, append)
 
     companion object {
         fun open(path: String): FileInputStream = FileInputStream(path)

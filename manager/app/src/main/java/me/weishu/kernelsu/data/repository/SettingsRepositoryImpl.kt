@@ -196,13 +196,13 @@ override suspend fun getSuCompatPersistValue(): Long? = if (toyFeaturePref("su_c
 
     override fun getSuCompatModePref(): Int = prefs.getInt("su_compat_mode", 0)
 
-    override suspend fun getKernelUmountStatus(): String = getFeatureStatus("kernel_umount")
+    override suspend fun getKernelUmountStatus(): String = TOY_FEATURE_STATUS
 
     override fun isKernelUmountEnabled(): Boolean = Natives.isKernelUmountEnabled()
 
     override fun setKernelUmountEnabled(enabled: Boolean): Boolean = Natives.setKernelUmountEnabled(enabled)
 
-    override suspend fun getSelinuxHideStatus(): String = getFeatureStatus("selinux_hide")
+    override suspend fun getSelinuxHideStatus(): String = TOY_FEATURE_STATUS
 
     override fun isSelinuxHideEnabled(): Boolean = Natives.isSelinuxHideEnabled()
 
@@ -227,11 +227,6 @@ override suspend fun getSuCompatPersistValue(): Long? = if (toyFeaturePref("su_c
 
     override fun setAdbRootEnabled(enabled: Boolean): Boolean {
     toyFeaturePrefSet("adb_root", enabled)
-    return true
-}
-
-override fun setShellSuAdbOnlyEnabled(enabled: Boolean): Boolean {
-    toyFeaturePrefSet("shell_su_adb_only", enabled)
     return true
 }
 

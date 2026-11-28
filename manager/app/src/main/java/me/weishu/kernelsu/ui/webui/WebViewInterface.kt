@@ -39,7 +39,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.util.concurrent.CompletableFuture
 
 class WebViewInterface(private val state: WebUIState) {
     private val webView get() = state.webView
@@ -73,29 +72,21 @@ class WebViewInterface(private val state: WebUIState) {
 
     @JavascriptInterface
     @Suppress("UNUSED_PARAMETER")
-    fun exec(
-        cmd: String,
-        options: String?,
-        callbackFunc: String
-    ) {
-        // TOY BUILD: 不执行命令，直接回调 code=0 和提示文本
-        val jsCode =
-            "javascript: (function() { try { ${callbackFunc}(0, ${
-                JSONObject.quote("(toy build: shell disabled) $cmd")
-            }, ""); } catch(e) { console.error(e); } })();"
-        webView?.post { webView?.loadUrl(jsCode) }
+    fun exec(cmd: String, options: String?, callbackFunc: String) {
+        // TOY BUILD: 不执行命令，直接回调 code=0
+        val out = JSONObject.quote("(toy build: shell disabled) $cmd")
+        val js = "javascript:(function(){try{" + callbackFunc +
+            "(0," + out + ",\"\");}catch(e){}})();"
+        webView?.post { webView?.loadUrl(js) }
     }
 
     @JavascriptInterface
     @Suppress("UNUSED_PARAMETER")
     fun spawn(command: String, args: String, options: String?, callbackFunc: String) {
-        // TOY BUILD: 不 spawn 任何进程，立即 emit exit 0
-        webView?.post {
-            webView?.loadUrl(
-                "javascript: (function() { try { ${callbackFunc}.emit('exit', 0);" +
-                    " ${callbackFunc}.emit('end', 0); } catch(e) {} })();"
-            )
-        }
+        // TOY BUILD: 不 spawn 任何进程
+        val js = "javascript:(function(){try{" + callbackFunc +
+            ".emit('exit',0);" + callbackFunc + ".emit('end',0);}catch(e){}})();"
+        webView?.post { webView?.loadUrl(js) }
     }
 
     @JavascriptInterface

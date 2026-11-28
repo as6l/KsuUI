@@ -12,6 +12,7 @@ import androidx.webkit.WebViewAssetLoader;
 import me.weishu.kernelsu.ui.webui.file.SuFileInputStream;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -79,12 +80,11 @@ public final class SuFilePathHandler implements WebViewAssetLoader.PathHandler {
      * @param context                   {@link Context} that is used to access app's internal storage.
      * @param directory                 the absolute path of the exposed app internal storage directory from
      *                                  which files can be loaded.
-     * @param rootShell                 unused in toy build (no root).
      * @param insetsSupplier            {@link InsetsSupplier} to provide window insets for styling web content.
      * @param onInsetsRequestedListener {@link OnInsetsRequestedListener} to notify when insets are requested.
      * @throws IllegalArgumentException if the directory is not allowed.
      */
-    public SuFilePathHandler(@NonNull Context context, @NonNull File directory, @NonNull Object rootShell /*unused, toy*/, @NonNull InsetsSupplier insetsSupplier, OnInsetsRequestedListener onInsetsRequestedListener) {
+    public SuFilePathHandler(@NonNull Context context, @NonNull File directory, @NonNull InsetsSupplier insetsSupplier, OnInsetsRequestedListener onInsetsRequestedListener) {
         try {
             mContext = context;
             mInsetsSupplier = insetsSupplier;

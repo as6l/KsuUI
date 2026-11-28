@@ -108,7 +108,6 @@ internal suspend fun prepareWebView(
                     SuFilePathHandler(
                         activity,
                         webRoot,
-                        shell,
                         { webUIState.currentInsets },
                         { enable -> webUIState.isInsetsEnabled = enable })
                 )

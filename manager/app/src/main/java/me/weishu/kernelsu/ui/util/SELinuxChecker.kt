@@ -1,31 +1,18 @@
 package me.weishu.kernelsu.ui.util
 
-
 /**
- * Returns the raw SELinux status string ("Enforcing", "Permissive", "Disabled", or "Unknown").
- * Safe to call from any thread (IO recommended).
+ * TOY BUILD — 用普通进程读 getenforce，不依赖 libsu。
  */
 fun getSELinuxStatusRaw(): String {
-    val shell = ProcessBuilder("sh").start()
-
-    val stdoutList = ArrayList<String>()
-    val stderrList = ArrayList<String>()
-    val result = shell.use {
-        it.newJob().add("getenforce").to(stdoutList, stderrList).exec()
-    }
-    val stdout = stdoutList.joinToString("\n").trim()
-    val stderr = stderrList.joinToString("\n").trim()
-
-    if (result.isSuccess) {
-        return when (stdout) {
-            "Enforcing", "Permissive", "Disabled" -> stdout
+    return try {
+        val process = ProcessBuilder("getenforce").redirectErrorStream(true).start()
+        val out = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        process.waitFor()
+        when (out) {
+            "Enforcing", "Permissive", "Disabled" -> out
             else -> "Unknown"
         }
-    }
-
-    return if (stderr.endsWith("Permission denied")) {
-        "Enforcing"
-    } else {
+    } catch (_: Throwable) {
         "Unknown"
     }
 }

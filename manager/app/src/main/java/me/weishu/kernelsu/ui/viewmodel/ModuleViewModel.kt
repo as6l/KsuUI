@@ -39,7 +39,6 @@ import me.weishu.kernelsu.ui.screen.module.ModuleConfirmRequest
 import me.weishu.kernelsu.ui.screen.module.ModuleEffect
 import me.weishu.kernelsu.ui.screen.module.ModuleUiState
 import me.weishu.kernelsu.ui.util.PinyinUtil
-import me.weishu.kernelsu.ui.util.hasMagisk
 import okhttp3.Request
 import java.text.Collator
 import java.util.Locale
@@ -123,7 +122,7 @@ class ModuleViewModel(
 
     fun refreshEnvironmentState() {
         viewModelScope.launch {
-            val magiskInstalled = withContext(Dispatchers.IO) { hasMagisk() }
+            val magiskInstalled = false // TOY BUILD
             val isSafeMode = Natives.isSafeMode
             _uiState.update {
                 it.copy(

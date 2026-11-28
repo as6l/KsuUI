@@ -3,16 +3,15 @@
 package me.weishu.kernelsu.ui.util
 
 import android.content.Context
+import android.os.Parcelable
 import android.net.Uri
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.weishu.kernelsu.Natives
 import me.weishu.kernelsu.ksuApp
 import me.weishu.kernelsu.core.tasks.ProbeResult
+import kotlinx.parcelize.Parcelize
 import org.json.JSONArray
 import java.io.File
-import java.io.OutputStream
 import java.util.zip.ZipInputStream
 
 /**
@@ -27,7 +26,7 @@ import java.util.zip.ZipInputStream
 private const val TAG = "KsuCli"
 
 /** 内存里的假模块表：module id -> module.prop 内容 */
-private val toyModules = LinkedHashMap<String, Map<String, String>>()
+private val toyModules = LinkedHashMap<String, MutableMap<String, String>>()
 
 
 // ---------------- shell：全部禁用 ----------------
@@ -68,7 +67,7 @@ fun removeAsRoot(path: String): Boolean = true
  * 从 ZIP 中读取 module.prop（只读这一个条目，遇到就停），解析成 map。
  * 不做解压、不校验、不写入 /data/adb/modules。
  */
-fun readModuleProp(uri: Uri): Map<String, String>? {
+fun readModuleProp(uri: Uri): MutableMap<String, String>? {
     val resolver = ksuApp.contentResolver
     val props = LinkedHashMap<String, String>()
     try {
@@ -182,20 +181,20 @@ fun runModuleAction(
     moduleId: String,
     onStdout: (String) -> Unit,
     onStderr: (String) -> Unit
-): FlashResult {
+): Boolean {
     Log.i(TAG, "toy: ignore module action of $moduleId")
     onStdout("[toy] 模块动作是空的")
-    return FlashResult(0, "", false)
+    return true
 }
 
 fun runOneshotScript(
-    uri: Uri,
+    command: String,
     onStdout: (String) -> Unit,
     onStderr: (String) -> Unit
-): FlashResult {
-    Log.i(TAG, "toy: ignore oneshot script $uri")
+): Int {
+    Log.i(TAG, "toy: ignore oneshot script: $command")
     onStdout("[toy] 脚本不会被执行")
-    return FlashResult(0, "", false)
+    return 0
 }
 
 // ---------------- 内核刷写：全部空转 ----------------
@@ -229,7 +228,7 @@ fun downloadBoot(
 }
 
 /** 仅用于安装页探测 URL，玩具版不探测 */
-suspend fun probeRemoteBootPartitions(url: String): ProbeResult = ProbeResult(emptyList())
+suspend fun probeRemoteBootPartitions(url: String): ProbeResult = ProbeResult(emptyList(), null)
 
 suspend fun getCurrentKmi(): String = "toy"
 
@@ -253,20 +252,49 @@ fun setAppProfileTemplate(id: String, template: String): Boolean = false
 
 fun deleteAppProfileTemplate(id: String): Boolean = false
 
-// ---------------- 日志：只写应用缓存目录 ----------------
-
-fun getBugreportFile(context: Context): File {
-    val dir = File(context.cacheDir, "bugreport").apply { mkdirs() }
-    val f = File(dir, "toy_bugreport.txt")
-    f.writeText(
-        buildString {
-            appendLine("KernelSU Manager — TOY BUILD")
-            appendLine("toy build: no root access, no kernel, no modules on disk")
-            appendLine("Natives.version = ${Natives.version}")
-            appendLine("in-memory modules = ${toyModules.size}")
-        }
-    )
-    f
+/** TOY BUILD: 不安装 libksud.so */
+fun install() {
+    Log.i(TAG, "toy: ignore install()")
 }
 
+fun hasMagisk(): Boolean = false
+
+fun getSepolicy(pkg: String): String = ""
+
+fun setSepolicy(pkg: String, rules: String): Boolean = true
+
+fun isSepolicyValid(rules: String?): Boolean = true
+
+/** 玩具版刷写结果（与原版同签名，UI 层无需改动） */
+data class FlashResult(val code: Int, val err: String, val showReboot: Boolean)
+
+/** 安装页需要的 LKM 选择类型（玩具版不刷入，仅用于 UI 状态） */
+sealed class LkmSelection : Parcelable {
+    @Parcelize
+    data class LkmUri(val uri: Uri) : LkmSelection()
+
+    @Parcelize
+    data class KmiString(val value: String) : LkmSelection()
+
+    @Parcelize
+    data object KmiNone : LkmSelection()
+}
+
+/** TOY BUILD: 不重启设备 */
+fun reboot(reason: String = "") {
+    Log.i(TAG, "toy: ignore reboot($reason)")
+}
+
+/** 取 content:// 的显示文件名（玩具版仅用于 UI 展示） */
+fun Uri.getFileName(context: Context): String? {
+    return try {
+        context.contentResolver.query(
+            this, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { c ->
+            val i = c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (c.moveToFirst()) c.getString(i) else null
+        }
+    } catch (_: Throwable) {
+        lastPathSegment
+    }
 }

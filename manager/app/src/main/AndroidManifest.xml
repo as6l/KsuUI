@@ -116,6 +116,9 @@
                 <action android:name="me.weishu.kernelsu.magica.LAUNCH" />
             </intent-filter>
         </receiver>
+            <service
+            android:name=".ui.KsuService"
+            android:exported="false" />
     </application>
 
 </manifest>
