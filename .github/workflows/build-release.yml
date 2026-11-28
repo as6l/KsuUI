@@ -21,7 +21,7 @@ jobs:
         cache: gradle
 
     - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
+      run: chmod +x ./manager/gradlew
     - name: Build with Gradle
       run: ./manager/gradlew assembleRelease
     - name: Upload APK as artifact (manual trigger / PR)
