@@ -31,13 +31,10 @@ data class HomeUiState(
     val showGkiWarning: Boolean
         get() = ksuVersion != null && lkmMode == false
 
+    // TOY BUILD — 没有真实的 LKM / 内核，也不应提示“LKM 有可用更新”。
+    // 原逻辑拿固定内核版本号和动态 versionCode 比较，永远不相等，会常驻提示。
     val showLkmUpdate: Boolean
-        get() = isManager &&
-                lkmMode == true &&
-                isLkmBundled &&
-                ksuVersion?.toLong() != currentManagerVersionCode &&
-                !requiresNewKernel &&
-                !requiresNewManager
+        get() = false
 
     // Jailbreak mode runs on locked bootloaders, so flashing a boot image would brick the device.
     val canInstallKernelUpdate: Boolean
